@@ -166,6 +166,52 @@ WHERE Schedule.number_pair IS NULL;
 
 Соединение, из которого оставляют только строки без пары, называют **анти-джойном** (`ANTI JOIN`). Собственного оператора у него нет: и в MySQL, и в PostgreSQL его записывают именно так — соединением и условием `IS NULL`.
 
+### Фильтр по правой таблице
+
+Допустим, нужно показать все счета и посчитать только проведённые оплаты. В примере есть счета с проведённой оплатой, с ожидающей оплатой и без записей об оплате. Суммы указаны в минимальных денежных единицах.
+
+Создадим учебные таблицы в отдельной пустой базе.
+
+```sql
+CREATE TABLE invoice (invoice_id INTEGER PRIMARY KEY);
+CREATE TABLE payment (
+    payment_id INTEGER PRIMARY KEY,
+    invoice_id INTEGER NOT NULL REFERENCES invoice(invoice_id),
+    status VARCHAR(16) NOT NULL,
+    amount_minor INTEGER NOT NULL
+);
+
+INSERT INTO invoice (invoice_id) VALUES (1), (2), (3), (4);
+INSERT INTO payment (payment_id, invoice_id, status, amount_minor) VALUES
+    (11, 1, 'settled', 100),
+    (12, 1, 'settled', 50),
+    (13, 1, 'pending', 900),
+    (21, 2, 'pending', 70),
+    (41, 4, 'settled', 0);
+```
+
+В условие соединения добавим проверку статуса оплаты.
+
+```sql
+SELECT i.invoice_id,
+       COUNT(p.payment_id) AS settled_count,
+       COALESCE(SUM(p.amount_minor), 0) AS settled_amount
+FROM invoice AS i
+LEFT JOIN payment AS p
+    ON p.invoice_id = i.invoice_id AND p.status = 'settled'
+GROUP BY i.invoice_id
+ORDER BY i.invoice_id;
+```
+
+| invoice_id | settled_count | settled_amount |
+| --- | --- | --- |
+| 1 | 2 | 150 |
+| 2 | 0 | 0 |
+| 3 | 0 | 0 |
+| 4 | 1 | 0 |
+
+`ON` проверяет, какие пары строк подходят для соединения. Условие `p.status = 'settled'` в `WHERE` отбросит счета 2 и 3 после соединения. Добавление `OR p.payment_id IS NULL` вернёт счёт 3, но счёт 2 всё равно исчезнет: у него была совпавшая строка со статусом `pending`. `COUNT(p.payment_id)` не считает строки, где справа получился NULL. `COUNT(*)` посчитает такие строки и покажет для счетов 2 и 3 по одной оплате.
+
 ## Внешнее правое соединение (RIGHT OUTER JOIN)
 
 Зеркальное отражение левого: в результат обязательно попадают все строки правой таблицы, а недостающие поля левой заполняются `NULL`.
